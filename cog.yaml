@@ -15,6 +15,7 @@ build:
     - "einops"
     - "vector-quantize-pytorch"
     - "huggingface_hub[hf_transfer]"
+    - "soundfile"
     # Not: Model ağırlıkları (weights), Docker imajını şişirmemek adına
     # predict.py içindeki setup() fonksiyonunda runtime sırasında indirilir.
 

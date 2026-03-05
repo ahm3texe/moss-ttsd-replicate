@@ -4,6 +4,7 @@ import subprocess
 import uuid
 import torch
 import torchaudio
+import soundfile as sf
 import requests
 from cog import BasePredictor, Input, Path
 from transformers import AutoModel, AutoProcessor
@@ -100,35 +101,27 @@ class Predictor(BasePredictor):
         else:
             print("MOSS-Audio-Tokenizer diskte mevcut, atlandı.")
         
-        # Offline çalışabilmesi için Audio Tokenizer rotasını lokal önbellek (cache) ile güncelliyoruz.
-        # TTSD Delay mimarisinde de processing_moss_tts.py kullanılıyor olabilir veya kendi config'i içinden yamalanıyordur.
-        processing_file = os.path.join(self.local_dir, "processing_moss_tts.py")
-        if os.path.exists(processing_file):
-            with open(processing_file, 'r') as f:
-                content = f.read()
-            abs_audio_path = os.path.abspath(self.audio_tokenizer_dir)
-            content = content.replace('"OpenMOSS-Team/MOSS-Audio-Tokenizer"', f'"{abs_audio_path}"')
-            content = content.replace("'OpenMOSS-Team/MOSS-Audio-Tokenizer'", f'"{abs_audio_path}"')
-            with open(processing_file, 'w') as f:
-                f.write(content)
-            print(f"processing_moss_tts.py yamalandı → Audio Tokenizer lokal yoldan yüklenecek.")
-        
-        # Değiştirilen dosyanın anında etki etmesi için Hugging Face önbelleğini temizliyoruz.
-        cache_dir = "/root/.cache/huggingface/modules/transformers_modules"
-        if os.path.exists(cache_dir):
-            import shutil
-            shutil.rmtree(cache_dir)
-            print("Transformers modül cache'i temizlendi.")
-        
-        # Model ve tokenizer yüklendi, ağ isteklerini tamamen kapatıyoruz.
+        # Offline çalışabilmesi için ağ isteklerini tamamen kapatıyoruz.
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
         os.environ["HF_HUB_OFFLINE"] = "1"
             
         print("Model RAM'e yükleniyor...")
-        self.processor = AutoProcessor.from_pretrained(self.local_dir, trust_remote_code=True)
+        
+        # soundfile uyarısını göz ardı etmek için codec yolunu native kullan
+        abs_audio_tokenizer = os.path.abspath(self.audio_tokenizer_dir)
+        
+        self.processor = AutoProcessor.from_pretrained(
+            self.local_dir, 
+            trust_remote_code=True,
+            codec_path=abs_audio_tokenizer
+        )
+        self.processor.audio_tokenizer = self.processor.audio_tokenizer.to(self.device)
+        self.processor.audio_tokenizer.eval()
+        
         self.model = AutoModel.from_pretrained(
             self.local_dir, 
             trust_remote_code=True,
+            attn_implementation="sdpa", # user excluded flash_attention
             torch_dtype=torch.bfloat16
         ).to(self.device)
         self.model.eval()
@@ -206,21 +199,24 @@ class Predictor(BasePredictor):
         full_transcripts = []
         
         if s1_reference_audio and s1_transcript:
-            wav, sr = torchaudio.load(str(s1_reference_audio))
+            audio, sr = sf.read(str(s1_reference_audio), dtype="float32", always_2d=True)
+            wav = torch.from_numpy(audio).transpose(0, 1).contiguous()
             if wav.shape[0] > 1: wav = wav.mean(dim=0, keepdim=True)
             if sr != target_sr: wav = torchaudio.functional.resample(wav, sr, target_sr)
             ref_audios.append(wav)
             full_transcripts.append(s1_transcript.strip())
             
         if s2_reference_audio and s2_transcript:
-            wav, sr = torchaudio.load(str(s2_reference_audio))
+            audio, sr = sf.read(str(s2_reference_audio), dtype="float32", always_2d=True)
+            wav = torch.from_numpy(audio).transpose(0, 1).contiguous()
             if wav.shape[0] > 1: wav = wav.mean(dim=0, keepdim=True)
             if sr != target_sr: wav = torchaudio.functional.resample(wav, sr, target_sr)
             ref_audios.append(wav)
             full_transcripts.append(s2_transcript.strip())
             
         if s3_reference_audio and s3_transcript:
-            wav, sr = torchaudio.load(str(s3_reference_audio))
+            audio, sr = sf.read(str(s3_reference_audio), dtype="float32", always_2d=True)
+            wav = torch.from_numpy(audio).transpose(0, 1).contiguous()
             if wav.shape[0] > 1: wav = wav.mean(dim=0, keepdim=True)
             if sr != target_sr: wav = torchaudio.functional.resample(wav, sr, target_sr)
             ref_audios.append(wav)
@@ -270,11 +266,22 @@ class Predictor(BasePredictor):
         if output_path.exists():
             os.remove(output_path)
             
+        decoded_segments = []
         decoded = self.processor.decode(outputs)
+        
+        # Müşterinin talebi olan tüm segmentleri birleştirme mantığı
         for message in decoded:
             if hasattr(message, 'audio_codes_list') and message.audio_codes_list:
-                audio_tensor = message.audio_codes_list[0]
-                torchaudio.save(str(output_path), audio_tensor.cpu().float().unsqueeze(0), target_sr)
-                return output_path
-                
-        raise Exception("Ses üretilemedi. Model veya girdilerle ilgili bir sorun oluştu.")
+                for audio_tensor in message.audio_codes_list:
+                    # audio_tensor bir CUDA tensor olabilir, cpu'ya çekiyoruz
+                    decoded_segments.append(audio_tensor.detach().cpu())
+        
+        if not decoded_segments:
+            raise Exception("Ses üretilemedi. Model veya girdilerle ilgili bir sorun oluştu.")
+            
+        # Tüm parçaları uca uca ekle (concatenate)
+        final_audio = torch.cat(decoded_segments, dim=-1)
+        
+        # Replicate için torchaudio formatında kaydet ve tek dosya Path döndür
+        torchaudio.save(str(output_path), final_audio.unsqueeze(0), target_sr)
+        return output_path
