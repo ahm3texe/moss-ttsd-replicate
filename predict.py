@@ -268,12 +268,15 @@ class Predictor(BasePredictor):
             
         decoded_segments = []
         decoded = self.processor.decode(outputs)
+        print(f"Model {len(decoded)} adet mesaj döndürdü.")
         
-        # Müşterinin talebi olan tüm segmentleri birleştirme mantığı
-        for message in decoded:
+        # Tüm segmentleri birleştirme
+        for m_idx, message in enumerate(decoded):
             if hasattr(message, 'audio_codes_list') and message.audio_codes_list:
-                for audio_tensor in message.audio_codes_list:
-                    # audio_tensor bir CUDA tensor olabilir, cpu'ya çekiyoruz
+                print(f"Mesaj {m_idx} içerisinde {len(message.audio_codes_list)} adet ses segmenti bulundu.")
+                for s_idx, audio_tensor in enumerate(message.audio_codes_list):
+                    t_size = audio_tensor.shape[-1] / target_sr
+                    print(f"  Segment {s_idx} ekleniyor (Uzunluk: {t_size:.2f} sn)")
                     decoded_segments.append(audio_tensor.detach().cpu())
         
         if not decoded_segments:
@@ -282,6 +285,10 @@ class Predictor(BasePredictor):
         # Tüm parçaları uca uca ekle (concatenate)
         final_audio = torch.cat(decoded_segments, dim=-1)
         
+        # float32'ye zorla (bfloat16 kaydetme sorunlarını önlemek için)
+        final_audio = final_audio.to(torch.float32)
+        
         # Replicate için torchaudio formatında kaydet ve tek dosya Path döndür
         torchaudio.save(str(output_path), final_audio.unsqueeze(0), target_sr)
+        print(f"Final ses dosyası oluşturuldu: {output_path}")
         return output_path
