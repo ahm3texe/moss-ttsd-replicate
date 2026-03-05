@@ -204,7 +204,9 @@ class Predictor(BasePredictor):
             if wav.shape[0] > 1: wav = wav.mean(dim=0, keepdim=True)
             if sr != target_sr: wav = torchaudio.functional.resample(wav, sr, target_sr)
             ref_audios.append(wav)
-            full_transcripts.append(s1_transcript.strip())
+            t = s1_transcript.strip()
+            if not t.startswith("[S1]"): t = f"[S1]{t}"
+            full_transcripts.append(t)
             
         if s2_reference_audio and s2_transcript:
             audio, sr = sf.read(str(s2_reference_audio), dtype="float32", always_2d=True)
@@ -212,7 +214,9 @@ class Predictor(BasePredictor):
             if wav.shape[0] > 1: wav = wav.mean(dim=0, keepdim=True)
             if sr != target_sr: wav = torchaudio.functional.resample(wav, sr, target_sr)
             ref_audios.append(wav)
-            full_transcripts.append(s2_transcript.strip())
+            t = s2_transcript.strip()
+            if not t.startswith("[S2]"): t = f"[S2]{t}"
+            full_transcripts.append(t)
             
         if s3_reference_audio and s3_transcript:
             audio, sr = sf.read(str(s3_reference_audio), dtype="float32", always_2d=True)
@@ -220,7 +224,9 @@ class Predictor(BasePredictor):
             if wav.shape[0] > 1: wav = wav.mean(dim=0, keepdim=True)
             if sr != target_sr: wav = torchaudio.functional.resample(wav, sr, target_sr)
             ref_audios.append(wav)
-            full_transcripts.append(s3_transcript.strip())
+            t = s3_transcript.strip()
+            if not t.startswith("[S3]"): t = f"[S3]{t}"
+            full_transcripts.append(t)
             
         if not ref_audios:
             raise ValueError("En az bir adet referans ses ve transkript sağlanması zorunludur. Örneğin: [S1] sesini ve transkriptini girin.")
