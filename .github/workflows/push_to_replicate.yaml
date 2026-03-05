@@ -1,0 +1,44 @@
+name: Push to Replicate
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "predict.py"
+      - "cog.yaml"
+  workflow_dispatch:
+
+jobs:
+  push_to_replicate:
+    name: Push to Replicate
+    runs-on: ubuntu-latest
+    steps:
+      # Docker imajı inşası için GitHub Actions sunucusunda yer açılır.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      # Kaynak kodları çek
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Cog aracını kur
+      # GitHub Repository Secrets kısmına eklenen REPLICATE_API_TOKEN kullanılır.
+      - name: Setup Cog
+        uses: replicate/setup-cog@v2
+        with:
+          token: ${{ secrets.REPLICATE_API_TOKEN }}
+
+      # Modeli derle ve Replicate'e yükle (Push)
+      # Not: Model ağırlıkları Docker imajına gömülmez, sadece kod ve bağımlılıklar paketlenir.
+      # Ağırlıklar çalışma zamanında (runtime) otomatik indirilir.
+      - name: Push to Replicate
+        run: cog push r8.im/voiser-ai/moss-ttsd
